@@ -72,6 +72,7 @@ def serve_home():
 
 
 @app.get("/api/samples")
+@app.get("/samples")
 def get_samples():
     if not DEFAULT_SAMPLES_PATH.exists():
         return []
@@ -79,6 +80,7 @@ def get_samples():
 
 
 @app.post("/api/run")
+@app.post("/run")
 def run_pipeline_api(req: RunRequest):
     guard = run_safety_check(req.input, use_ai_guard=req.use_ai_guard)
 
