@@ -146,8 +146,12 @@
         );
 
       fetch("/api/samples")
-        .then((r) => r.json())
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
         .then((samples) => {
+          if (!Array.isArray(samples)) return;
           const sel = document.getElementById("sampleSelect");
           samples.forEach((s) => {
             const opt = document.createElement("option");
@@ -159,6 +163,9 @@
             if (sel.value)
               document.getElementById("userInput").value = sel.value;
           });
+        })
+        .catch((err) => {
+          console.error("Không tải được danh sách sample:", err);
         });
 
       document.getElementById("downloadBtn").addEventListener("click", () => {
@@ -187,7 +194,28 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ input, version, use_ai_guard }),
           });
-          const data = await res.json();
+          const rawText = await res.text();
+          let data = null;
+          try {
+            data = rawText ? JSON.parse(rawText) : null;
+          } catch (_) {
+            throw new Error(
+              `HTTP ${res.status}: ${rawText.slice(0, 200) || res.statusText}`,
+            );
+          }
+          if (!res.ok) {
+            const detail = data?.detail
+              ? typeof data.detail === "string"
+                ? data.detail
+                : JSON.stringify(data.detail)
+              : data?.error || res.statusText;
+            throw new Error(`HTTP ${res.status} - ${detail}`);
+          }
+          if (!data || !data.guard) {
+            throw new Error(
+              "Phản hồi API không hợp lệ (thiếu dữ liệu guard).",
+            );
+          }
           lastResponse = data;
           renderPipeline(data);
         } catch (err) {
