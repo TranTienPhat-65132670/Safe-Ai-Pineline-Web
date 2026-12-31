@@ -1,0 +1,7 @@
+version: "general_v1"
+role: ""
+context: ""
+task_instruction: |
+  Answer the user's request clearly and accurately.
+  Return a JSON object with keys: category, summary, answer, confidence.
+  User request: {user_input}

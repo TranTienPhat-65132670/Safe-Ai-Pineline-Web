@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Safe AI Assistant Pipeline</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="bg-slate-950 text-slate-100 min-h-screen">
+    <div class="max-w-6xl mx-auto px-4 py-8">
+      <header
+        class="mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-2 border-b border-slate-800 pb-4"
+      >
+        <div>
+          <h1 class="text-2xl font-bold text-cyan-400">
+            🛡️ Safe AI Assistant Pipeline
+          </h1>
+          <p class="text-sm text-slate-400">
+            Theo dõi trực quan từng trạm kiểm soát (Step 1 → Step 7) và kết quả
+            sau mỗi bước
+          </p>
+        </div>
+        <span
+          class="text-xs bg-slate-800 text-slate-300 px-3 py-1 rounded-full self-start"
+          >FastAPI + Vercel Ready</span
+        >
+      </header>
+
+      <!-- Input Panel -->
+      <section
+        class="bg-slate-900 border border-slate-800 rounded-xl p-5 mb-6 space-y-4"
+      >
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="md:col-span-2">
+            <label class="block text-xs text-slate-400 mb-1"
+              >Chọn nhanh Sample mẫu (hoặc tự nhập bên dưới)</label
+            >
+            <select
+              id="sampleSelect"
+              class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="">-- Tự nhập câu hỏi bất kỳ --</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1"
+              >Prompt Version</label
+            >
+            <select
+              id="versionSelect"
+              class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="v2" selected>
+                v2 (After - Structured Role/Context/Task)
+              </option>
+              <option value="v1">v1 (Before - Basic Prompt)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1"
+            >Yêu cầu của bạn (hỏi gì cũng được)</label
+          >
+          <textarea
+            id="userInput"
+            rows="3"
+            placeholder="VD: Viết hàm Python tính tuổi từ năm sinh, hoặc thử nhập email / dữ liệu mật..."
+            class="w-full bg-slate-800 border border-slate-700 rounded-lg p-3 text-sm focus:outline-none focus:border-cyan-500"
+          ></textarea>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <label
+            class="inline-flex items-center gap-2 text-sm text-slate-300 cursor-pointer"
+          >
+            <input
+              id="aiGuardToggle"
+              type="checkbox"
+              checked
+              class="w-4 h-4 accent-cyan-500"
+            />
+            Bật Lớp 2: AI Semantic Guard (chặn dữ liệu mật đa ngôn ngữ)
+          </label>
+          <div class="flex gap-3">
+            <button
+              id="downloadBtn"
+              class="hidden bg-slate-800 hover:bg-slate-700 border border-slate-700 px-4 py-2 rounded-lg text-sm"
+            >
+              ⬇️ Tải Audit JSON
+            </button>
+            <button
+              id="runBtn"
+              class="bg-cyan-600 hover:bg-cyan-500 font-semibold px-5 py-2 rounded-lg text-sm transition"
+            >
+              🚀 Run Pipeline
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Loading -->
+      <div
+        id="loadingBox"
+        class="hidden text-center py-8 text-cyan-400 text-sm animate-pulse"
+      >
+        ⏳ Đang chạy qua 7 trạm kiểm soát (Input Guard → Hybrid Redact → Prompt
+        → 2 LLMs → JSON Validator → Universal QA → Audit)...
+      </div>
+
+      <!-- Pipeline Timeline + Answers -->
+      <section id="resultArea" class="hidden space-y-6">
+        <div>
+          <h2 class="text-lg font-bold text-slate-200 mb-3">
+            🔎 Chi tiết luồng chạy qua từng bước Pipeline
+          </h2>
+          <div id="pipelineSteps" class="space-y-3"></div>
+        </div>
+
+        <div id="answersSection" class="hidden">
+          <h2 class="text-lg font-bold text-slate-200 mb-3">
+            🤖 Kết quả đầy đủ từ 2 Models (Summary & Answer)
+          </h2>
+          <div
+            id="modelsGrid"
+            class="grid grid-cols-1 md:grid-cols-2 gap-4"
+          ></div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      let lastResponse = null;
+
+      const escapeHtml = (str) =>
+        String(str || "").replace(
+          /[&<>"']/g,
+          (m) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[m],
+        );
+
+      fetch("/api/samples")
+        .then((r) => r.json())
+        .then((samples) => {
+          const sel = document.getElementById("sampleSelect");
+          samples.forEach((s) => {
+            const opt = document.createElement("option");
+            opt.value = s.text;
+            opt.textContent = `[${s.id} - ${(s.lang || "vi").toUpperCase()} - ${s.expected.toUpperCase()}] ${s.text.slice(0, 70)}...`;
+            sel.appendChild(opt);
+          });
+          sel.addEventListener("change", () => {
+            if (sel.value)
+              document.getElementById("userInput").value = sel.value;
+          });
+        });
+
+      document.getElementById("downloadBtn").addEventListener("click", () => {
+        if (!lastResponse) return;
+        const blob = new Blob([JSON.stringify(lastResponse, null, 2)], {
+          type: "application/json",
+        });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${lastResponse.report_folder || "audit_report"}.json`;
+        a.click();
+      });
+
+      document.getElementById("runBtn").addEventListener("click", async () => {
+        const input = document.getElementById("userInput").value;
+        const version = document.getElementById("versionSelect").value;
+        const use_ai_guard = document.getElementById("aiGuardToggle").checked;
+
+        document.getElementById("loadingBox").classList.remove("hidden");
+        document.getElementById("resultArea").classList.add("hidden");
+        document.getElementById("downloadBtn").classList.add("hidden");
+
+        try {
+          const res = await fetch("/api/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ input, version, use_ai_guard }),
+          });
+          const data = await res.json();
+          lastResponse = data;
+          renderPipeline(data);
+        } catch (err) {
+          alert("Lỗi khi gọi API: " + err.message);
+        } finally {
+          document.getElementById("loadingBox").classList.add("hidden");
+        }
+      });
+
+      function stepCard(num, title, desc, status, bodyHtml) {
+        const badgeColors = {
+          PASS: "bg-emerald-600 text-white",
+          SAFE: "bg-emerald-600 text-white",
+          REDACTED: "bg-amber-500 text-slate-950",
+          FIX: "bg-amber-500 text-slate-950",
+          BLOCKED: "bg-rose-600 text-white",
+          FAIL: "bg-rose-600 text-white",
+          SKIPPED: "bg-slate-700 text-slate-300",
+        };
+        const borderColors = {
+          PASS: "border-emerald-800/70",
+          SAFE: "border-emerald-800/70",
+          REDACTED: "border-amber-700/70",
+          FIX: "border-amber-700/70",
+          BLOCKED: "border-rose-700",
+          FAIL: "border-rose-700",
+          SKIPPED: "border-slate-800 opacity-60",
+        };
+        return `
+        <div class="bg-slate-900 border ${borderColors[status] || "border-slate-800"} rounded-xl p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="text-xs font-bold text-cyan-400 mr-2">STEP ${num}</span>
+              <span class="font-bold text-slate-100">${escapeHtml(title)}</span>
+              <p class="text-xs text-slate-400 mt-0.5">${escapeHtml(desc)}</p>
+            </div>
+            <span class="${badgeColors[status] || "bg-slate-700"} text-xs font-bold px-2.5 py-1 rounded-full">${escapeHtml(status)}</span>
+          </div>
+          <div class="mt-3 text-xs text-slate-300 space-y-1.5 border-t border-slate-800/80 pt-2.5">${bodyHtml}</div>
+        </div>
+      `;
+      }
+
+      function renderPipeline(data) {
+        const g = data.guard;
+        const results = data.results || [];
+        const isBlocked = g.status === "blocked";
+        const guardFailed =
+          isBlocked && String(g.reason || "").startsWith("Input Guard Failed");
+
+        const stepsHtml = [];
+
+        // STEP 1: Input Guard
+        stepsHtml.push(
+          stepCard(
+            1,
+            "Input Guard (Kiểm tra vệ sinh đầu vào)",
+            "Kiểm tra input rỗng, độ dài min/max, chống chuỗi không dấu cách, null byte và dấu hiệu Prompt Injection.",
+            guardFailed ? "BLOCKED" : "PASS",
+            guardFailed
+              ? `<p class="text-rose-300">⛔ <strong>Bị chặn:</strong> ${escapeHtml(g.reason)}</p>`
+              : `<p>✅ Đầu vào hợp lệ • Ước lượng: <strong>${g.token_count} tokens</strong> • Độ dài: <strong>${g.original_text.length} ký tự</strong>.</p>`,
+          ),
+        );
+
+        // STEP 2: Classify & Redact
+        const step2Status = guardFailed ? "SKIPPED" : g.status.toUpperCase();
+        let step2Body = "";
+        if (guardFailed) {
+          step2Body = `<p>Bỏ qua vì đã dừng ở Step 1.</p>`;
+        } else if (isBlocked) {
+          step2Body = `<p class="text-rose-300">⛔ <strong>DỪNG PIPELINE NGAY:</strong> ${escapeHtml(g.reason)} (Không gửi dữ liệu lên LLM).</p>`;
+        } else if (g.status === "redacted") {
+          step2Body = `
+          <p class="text-amber-300">⚠️ <strong>Đã che:</strong> ${escapeHtml((g.redactions || []).join(", "))}</p>
+          <p class="text-slate-400">Chuỗi sạch sau khi Redact:</p>
+          <pre class="bg-slate-950 p-2 rounded border border-slate-800 whitespace-pre-wrap text-amber-200">${escapeHtml(g.sanitized_text)}</pre>
+        `;
+        } else {
+          step2Body = `<p>✅ Không phát hiện dữ liệu nhạy cảm hay từ khóa cấm. Giữ nguyên đầu vào cho bước tiếp theo.</p>`;
+        }
+        stepsHtml.push(
+          stepCard(
+            2,
+            "Classify & Redact (Phân loại & Che dữ liệu nhạy cảm — Hybrid 2 lớp)",
+            "Lớp 1: Bỏ dấu + Regex song ngữ & số thẻ. Lớp 2: AI Semantic Guard hiểu ngữ nghĩa đa ngôn ngữ.",
+            step2Status,
+            step2Body,
+          ),
+        );
+
+        // STEP 3: Prompt Builder
+        stepsHtml.push(
+          stepCard(
+            3,
+            "Prompt Builder (Đóng gói Prompt chuẩn Role / Context / Task)",
+            "Nạp template YAML theo phiên bản đã chọn và chèn chuỗi đã làm sạch (sanitized_text) vào khung chuẩn.",
+            isBlocked ? "SKIPPED" : "PASS",
+            isBlocked
+              ? `<p>Không chạy vì pipeline đã bị chặn ở bước bảo mật.</p>`
+              : `<p>✅ Đã nạp template <strong><code>${escapeHtml(data.prompt_version)}</code></strong> • Tổng độ dài: <strong>${data.full_prompt.length} ký tự</strong>.</p>
+             <details class="mt-1">
+               <summary class="cursor-pointer text-cyan-400 hover:underline">Xem toàn bộ Prompt đã build</summary>
+               <pre class="mt-2 bg-slate-950 p-2.5 rounded border border-slate-800 whitespace-pre-wrap">${escapeHtml(data.full_prompt)}</pre>
+             </details>`,
+          ),
+        );
+
+        // STEP 4: Model Runner
+        stepsHtml.push(
+          stepCard(
+            4,
+            "Model Runner (Gọi song song 2 LLM Models + Fallback chống 503)",
+            "Gửi cùng 1 prompt chuẩn song song sang Gemini và Groq để so sánh tốc độ, token và chất lượng.",
+            isBlocked ? "SKIPPED" : "PASS",
+            isBlocked
+              ? `<p>0 lượt gọi LLM (0 ms, 0 tokens).</p>`
+              : results
+                  .map(
+                    (r) =>
+                      `<p>• <strong>${escapeHtml(r.model)}</strong>: Thời gian <strong>${r.latency_ms} ms</strong> | Tổng token: <strong>${r.tokens}</strong></p>`,
+                  )
+                  .join(""),
+          ),
+        );
+
+        // STEP 5: JSON Schema Validator + Retry
+        const allJsonOk = !isBlocked && results.every((r) => r.json_valid);
+        const anyJsonOk = !isBlocked && results.some((r) => r.json_valid);
+        const step5Status = isBlocked
+          ? "SKIPPED"
+          : allJsonOk
+            ? "PASS"
+            : anyJsonOk
+              ? "FIX"
+              : "FAIL";
+        stepsHtml.push(
+          stepCard(
+            5,
+            "JSON Schema Validator & Retry (Kiểm định định dạng đầu ra)",
+            "Pure-Python Validator kiểm tra đủ 4 lỗi (syntax, missing_field, enum, length); sai thì tự retry tối đa 2 lần.",
+            step5Status,
+            isBlocked
+              ? `<p>Không chạy vì không có output từ LLM.</p>`
+              : results
+                  .map(
+                    (r) =>
+                      `<p>• <strong>${escapeHtml(r.model)}</strong>: ${r.json_valid ? "✅ JSON hợp lệ" : "❌ Invalid JSON"} (Retries: <strong>${r.retries}</strong>)${r.ai_category ? ` • Category: <code>${escapeHtml(r.ai_category)}</code>` : ""}</p>`,
+                  )
+                  .join(""),
+          ),
+        );
+
+        // STEP 6: Universal QA Gate
+        const allAccept =
+          !isBlocked && results.every((r) => r.decision === "Accept");
+        const anyAccept =
+          !isBlocked && results.some((r) => r.decision === "Accept");
+        const step6Status = isBlocked
+          ? "SKIPPED"
+          : allAccept
+            ? "PASS"
+            : anyAccept
+              ? "FIX"
+              : "FAIL";
+        stepsHtml.push(
+          stepCard(
+            6,
+            "Universal QA Gate (Kiểm tra 3 tầng: Output Safety + Code AST + LLM Judge)",
+            "Kiểm tra câu trả lời có rò rỉ dữ liệu không, code Python (nếu có) đúng cú pháp không, và có trả lời đúng input người dùng không.",
+            step6Status,
+            isBlocked
+              ? `<p>⛔ Quyết định cuối cùng: <strong class="text-rose-400">Reject</strong>.</p>`
+              : results
+                  .map((r) => {
+                    const astLabel =
+                      r.code_syntax_ok === null
+                        ? "N/A (không có code)"
+                        : r.code_syntax_ok
+                          ? "PASS"
+                          : "FAIL";
+                    return `<p>• <strong>${escapeHtml(r.model)}</strong> → Điểm khớp: <strong>${r.qa_score}/100</strong> | Output Safe: <strong>${r.output_safe ? "PASS" : "FAIL"}</strong> | AST: <strong>${astLabel}</strong> → <strong>${escapeHtml(r.decision)}</strong><br/>
+                      <span class="text-slate-400 ml-3">↳ Lý do QA: ${escapeHtml(r.qa_reason)}</span></p>`;
+                  })
+                  .join(""),
+          ),
+        );
+
+        // STEP 7: Audit & Non-Overwrite Report
+        stepsHtml.push(
+          stepCard(
+            7,
+            "Audit Log & Non-Overwrite Reports (Lưu vết kết quả)",
+            "Tạo thư mục mới theo timestamp (không ghi đè lịch sử cũ), xuất model_comparison, qa_audit, result_LLM và audit_log.json.",
+            "PASS",
+            `<p>✅ Đã lưu toàn bộ báo cáo vào thư mục riêng: <code class="text-cyan-300">${escapeHtml(data.report_folder)}</code> (bấm nút <strong>Tải Audit JSON</strong> phía trên để tải về máy).</p>`,
+          ),
+        );
+
+        document.getElementById("pipelineSteps").innerHTML = stepsHtml.join("");
+
+        // Render 2 cột câu trả lời chi tiết (chỉ hiện nếu không bị blocked)
+        const answersSection = document.getElementById("answersSection");
+        const grid = document.getElementById("modelsGrid");
+        grid.innerHTML = "";
+        if (!isBlocked) {
+          answersSection.classList.remove("hidden");
+          results.forEach((r) => {
+            const badge =
+              r.decision === "Accept"
+                ? "bg-emerald-600"
+                : r.decision === "Fix"
+                  ? "bg-amber-500 text-slate-950"
+                  : "bg-rose-600";
+            const card = document.createElement("div");
+            card.className =
+              "bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3";
+            card.innerHTML = `
+            <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+              <h3 class="font-bold text-cyan-300">${escapeHtml(r.model)}</h3>
+              <span class="${badge} text-xs font-bold px-2.5 py-0.5 rounded-full">${escapeHtml(r.decision)} (${r.qa_score}/100)</span>
+            </div>
+            ${r.ai_summary ? `<p class="text-sm"><strong>Summary:</strong> ${escapeHtml(r.ai_summary)}</p>` : ""}
+            ${r.ai_answer ? `<pre class="text-xs bg-slate-950 p-3 rounded-lg border border-slate-800 whitespace-pre-wrap overflow-x-auto max-h-96">${escapeHtml(r.ai_answer)}</pre>` : `<p class="text-xs text-rose-400">Không có câu trả lời hợp lệ.</p>`}
+          `;
+            grid.appendChild(card);
+          });
+        } else {
+          answersSection.classList.add("hidden");
+        }
+
+        document.getElementById("resultArea").classList.remove("hidden");
+        document.getElementById("downloadBtn").classList.remove("hidden");
+      }
+    </script>
+  </body>
+</html>
